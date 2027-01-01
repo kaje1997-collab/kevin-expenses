@@ -607,6 +607,7 @@
         let currentChartType = 'doughnut';
         let currentReportPeriod = 'daily';
         let limitSyncTimer = null;
+        let settingsSyncTimer = null;
 
         // Format Rupiah
         const formatRp = (num) => 'Rp ' + Number(num || 0).toLocaleString('id-ID');
@@ -681,9 +682,22 @@
                         }
                     })
                 });
+                state.lastSync = 'Settings tersinkron ' + new Date().toLocaleTimeString('id-ID');
+                persistState();
+                if (!document.getElementById('tab-sheets').classList.contains('hidden')) {
+                    renderSheetsTab();
+                }
             } catch (err) {
                 console.warn('Gagal sinkron pengaturan ke Sheets:', err);
             }
+        }
+
+        // Helper auto-sync dengan jeda (debounce) agar setiap perubahan setting otomatis terkirim
+        function scheduleAutoSyncSettings() {
+            clearTimeout(settingsSyncTimer);
+            settingsSyncTimer = setTimeout(() => {
+                syncSettingsToSheets();
+            }, 800);
         }
 
         // Helper Rasio & Tab Limit
@@ -717,7 +731,11 @@
 
         function onRatioChange(catId, value) {
             state.ratios[catId] = Math.max(0, Math.min(100, Number(value) || 0));
+            persistState();
             renderLimitSettings();
+            if (getTotalRatio() === 100) {
+                scheduleAutoSyncSettings();
+            }
         }
 
         function renderLimitSettings() {
@@ -1656,6 +1674,7 @@
                 weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
             });
             renderHome();
+            // Selalu ambil setting & transaksi terbaru dari Google Sheets sebagai database utama
             if (state.scriptUrl) {
                 loadFromSheets(false);
             }
