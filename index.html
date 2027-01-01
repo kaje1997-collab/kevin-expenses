@@ -484,7 +484,6 @@
         let CATEGORIES = [...DEFAULT_CATEGORIES];
 
         const STORAGE_KEY = 'kevins_expenses_book_v1';
-        const DEFAULT_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbx6E1Bt1NS1MRbBgn9mFedbqj9c7rQZoNYOzd_7SPbDSS3nOnyMVJoCXhx8rwxfNYB-Ww/exec';
 
         // State default
         let state = {
@@ -493,7 +492,7 @@
             ratios: { Pribadi: 25, TETO: 20, Toko: 25, Tabungan: 15, Investasi: 15 },
             reminderEnabled: true,
             customAvatar: '',
-            scriptUrl: DEFAULT_SCRIPT_URL,
+            scriptUrl: 'https://script.google.com/macros/s/AKfycbx6E1Bt1NS1MRbBgn9mFedbqj9c7rQZoNYOzd_7SPbDSS3nOnyMVJoCXhx8rwxfNYB-Ww/exec',
             lastSync: 'Belum disinkronkan',
             transactions: [
                 { id: 1, date: new Date().toISOString().split('T')[0], type: 'pemasukan', category: 'Toko', note: 'Omzet penjualan harian', amount: 3500000 },
@@ -518,8 +517,6 @@
                     const parsed = JSON.parse(saved);
                     state = { ...state, ...parsed };
                 }
-                // Paksa selalu menggunakan URL Google Apps Script yang ditetapkan
-                state.scriptUrl = DEFAULT_SCRIPT_URL;
                 if (Array.isArray(state.categories) && state.categories.length > 0) {
                     CATEGORIES = state.categories;
                 } else {
@@ -1110,15 +1107,22 @@
         }
 
         function saveScriptUrl() {
-            state.scriptUrl = DEFAULT_SCRIPT_URL;
-            document.getElementById('inputScriptUrl').value = DEFAULT_SCRIPT_URL;
+            const url = document.getElementById('inputScriptUrl').value.trim();
+            state.scriptUrl = url;
             persistState();
-            showToast('URL Web App dikunci ke script utama! Auto-sync aktif.', 'success');
-            loadFromSheets(true);
+            showToast(url ? 'URL Web App disimpan! Auto-sync aktif.' : 'URL dikosongkan', 'success');
+            if (url) {
+                loadFromSheets(true);
+            }
         }
 
         async function syncToAppsScript() {
-            state.scriptUrl = DEFAULT_SCRIPT_URL;
+            const url = document.getElementById('inputScriptUrl').value.trim() || state.scriptUrl;
+            if (!url) {
+                showToast('Masukkan URL Web App Apps Script terlebih dahulu!', 'warning');
+                return;
+            }
+            state.scriptUrl = url;
             persistState();
             showToast('Mengirim seluruh data ke Google Sheets...', 'info');
             await sendSingleUpdateToSheets('sync_all', null, -1);
