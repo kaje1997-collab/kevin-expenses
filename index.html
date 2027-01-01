@@ -340,6 +340,9 @@
                     <button onclick="saveScriptUrl()" class="py-2.5 rounded-xl bg-pastelBlue text-softNavy font-bold text-xs">Simpan URL</button>
                     <button onclick="syncToAppsScript()" class="py-2.5 rounded-xl bg-accentBlue text-white font-bold text-xs active:scale-95 transition">🚀 Sync Sekarang</button>
                 </div>
+                <button onclick="loadFromSheets(true)" class="w-full py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 font-bold text-xs active:scale-95 transition">
+                    🔄 Muat Ulang Data dari Google Sheets
+                </button>
             </div>
         </main>
 
@@ -850,11 +853,15 @@
         }
 
         function deleteTransaction(id) {
+            const tx = state.transactions.find(t => t.id === id);
             state.transactions = state.transactions.filter(t => t.id !== id);
             persistState();
             renderHome();
             if (!document.getElementById('tab-report').classList.contains('hidden')) {
                 renderReport();
+            }
+            if (state.scriptUrl && tx) {
+                sendSingleUpdateToSheets('sync_all', tx, -1);
             }
             showToast('Transaksi dihapus', 'info');
         }
@@ -940,17 +947,24 @@
                 note: document.getElementById('txNote').value.trim()
             };
 
+            let savedTx;
+            let action = 'add';
+
             if (editingTxId !== null) {
                 const idx = state.transactions.findIndex(t => t.id === editingTxId);
                 if (idx !== -1) {
                     state.transactions[idx] = { ...state.transactions[idx], ...txData };
+                    savedTx = state.transactions[idx];
+                    action = 'sync_all';
                 }
                 showToast('Perubahan transaksi berhasil disimpan!', 'success');
             } else {
-                state.transactions.unshift({
+                savedTx = {
                     id: Date.now(),
                     ...txData
-                });
+                };
+                state.transactions.unshift(savedTx);
+                action = 'add';
                 showToast('Transaksi berhasil disimpan!', 'success');
             }
 
@@ -962,10 +976,15 @@
             if (!document.getElementById('tab-report').classList.contains('hidden')) {
                 renderReport();
             }
+
+            if (state.scriptUrl && savedTx) {
+                sendSingleUpdateToSheets(action, savedTx, -1);
+            }
         }
 
-        // Kirim aksi add/edit otomatis ke Google Apps Script
+        // Kirim aksi add/edit/sync_all otomatis ke Google Apps Script
         async function sendSingleUpdateToSheets(action, tx, rowIndex) {
+            if (!state.scriptUrl) return;
             try {
                 await fetch(state.scriptUrl, {
                     method: 'POST',
@@ -973,17 +992,18 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         action: action,
-                        id: tx.id,
+                        id: tx ? tx.id : Date.now(),
                         rowIndex: rowIndex,
-                        tanggal: tx.date,
-                        jenis: tx.type,
-                        kategori: tx.category,
-                        keterangan: tx.note,
-                        nominal: tx.amount,
+                        tanggal: tx ? tx.date : '',
+                        jenis: tx ? tx.type : '',
+                        kategori: tx ? tx.category : '',
+                        keterangan: tx ? tx.note : '',
+                        nominal: tx ? tx.amount : 0,
                         transactions: state.transactions
                     })
                 });
-                state.lastSync = (action === 'edit' ? 'Edit terkirim ' : 'Terkirim ') + new Date().toLocaleTimeString('id-ID');
+                const label = action === 'add' ? 'Auto-sync terkirim ' : 'Auto-sync diperbarui ';
+                state.lastSync = label + new Date().toLocaleTimeString('id-ID');
                 persistState();
                 if (!document.getElementById('tab-sheets').classList.contains('hidden')) {
                     renderSheetsTab();
@@ -1086,18 +1106,74 @@
             document.getElementById('syncStatusText').textContent = state.lastSync || 'Belum disinkronkan';
         }
 
-        // TAB 2: LAPORAN (GRAFIK & RINCIAN)
+        function saveScriptUrl() {
+            const url = document.getElementById('inputScriptUrl').value.trim();
+            state.scriptUrl = url;
+            persistState();
+            showToast(url ? 'URL Web App disimpan! Auto-sync aktif.' : 'URL dikosongkan', 'success');
+            if (url) {
+                loadFromSheets(true);
+            }
+        }
+
+        async function syncToAppsScript() {
+            const url = document.getElementById('inputScriptUrl').value.trim() || state.scriptUrl;
+            if (!url) {
+                showToast('Masukkan URL Web App Apps Script terlebih dahulu!', 'warning');
+                return;
+            }
+            state.scriptUrl = url;
+            persistState();
+            showToast('Mengirim seluruh data ke Google Sheets...', 'info');
+            await sendSingleUpdateToSheets('sync_all', null, -1);
+            showToast('Sinkronisasi selesai!', 'success');
+        }
+
+        // Tarik data terbaru dari Google Sheets (Google Sheets sebagai database utama)
+        async function loadFromSheets(showNotif = false) {
+            if (!state.scriptUrl) return;
+            try {
+                if (showNotif) showToast('Menarik data dari Google Sheets...', 'info');
+                const res = await fetch(state.scriptUrl + '?action=get_all');
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                const data = await res.json();
+                if (Array.isArray(data.transactions)) {
+                    state.transactions = data.transactions.map((t, idx) => ({
+                        id: t.id || (Date.now() + idx),
+                        date: t.date || t.tanggal || new Date().toISOString().split('T')[0],
+                        type: (t.type || t.jenis || 'pengeluaran').toLowerCase(),
+                        category: t.category || t.kategori || 'Pribadi',
+                        note: t.note || t.keterangan || '',
+                        amount: Number(t.amount || t.nominal || 0)
+                    }));
+                    state.lastSync = 'Dimuat dari Sheets ' + new Date().toLocaleTimeString('id-ID');
+                    persistState();
+                    renderHome();
+                    if (!document.getElementById('tab-report').classList.contains('hidden')) {
+                        renderReport();
+                    }
+                    if (!document.getElementById('tab-sheets').classList.contains('hidden')) {
+                        renderSheetsTab();
+                    }
+                    if (showNotif) showToast('Data berhasil dimuat dari Google Sheets!', 'success');
+                }
+            } catch (err) {
+                console.warn('Gagal memuat dari Sheets:', err);
+                if (showNotif) showToast('Gagal memuat dari Sheets. Pastikan doGet sudah ditambahkan di Apps Script.', 'warning');
+            }
+        }
+
         function setChartType(type) {
             currentChartType = type;
-            const btnDoughnut = document.getElementById('btnChartDoughnut');
-            const btnBar = document.getElementById('btnChartBar');
-            if (btnDoughnut && btnBar) {
+            const btnD = document.getElementById('btnChartDoughnut');
+            const btnB = document.getElementById('btnChartBar');
+            if (btnD && btnB) {
                 if (type === 'doughnut') {
-                    btnDoughnut.className = 'px-2.5 py-1 rounded-lg bg-white text-softNavy shadow-sm';
-                    btnBar.className = 'px-2.5 py-1 rounded-lg text-slate-500';
+                    btnD.className = 'px-2.5 py-1 rounded-lg bg-white text-softNavy shadow-sm';
+                    btnB.className = 'px-2.5 py-1 rounded-lg text-slate-500';
                 } else {
-                    btnBar.className = 'px-2.5 py-1 rounded-lg bg-white text-softNavy shadow-sm';
-                    btnDoughnut.className = 'px-2.5 py-1 rounded-lg text-slate-500';
+                    btnB.className = 'px-2.5 py-1 rounded-lg bg-white text-softNavy shadow-sm';
+                    btnD.className = 'px-2.5 py-1 rounded-lg text-slate-500';
                 }
             }
             renderReport();
@@ -1209,6 +1285,9 @@
                 weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
             });
             renderHome();
+            if (state.scriptUrl) {
+                loadFromSheets(false);
+            }
         };
     </script>
 </body>
