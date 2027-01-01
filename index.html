@@ -606,6 +606,7 @@
         let chartInstance = null;
         let currentChartType = 'doughnut';
         let currentReportPeriod = 'daily';
+        let limitSyncTimer = null;
 
         // Format Rupiah
         const formatRp = (num) => 'Rp ' + Number(num || 0).toLocaleString('id-ID');
@@ -696,6 +697,12 @@
             persistState();
             renderLimitSettings();
             renderHome();
+
+            // Auto-sync otomatis ke Google Sheets setelah berhenti mengetik 1 detik
+            clearTimeout(limitSyncTimer);
+            limitSyncTimer = setTimeout(() => {
+                syncSettingsToSheets();
+            }, 1000);
         }
 
         function saveMonthlyLimit() {
